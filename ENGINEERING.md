@@ -70,8 +70,8 @@ SQLite：data/framevr.db（WAL，單一程序寫入；PM2 instances 必須維持
 | 指令 | 內容 | 何時跑 |
 |---|---|---|
 | `npm run check` | 語法檢查（全部 JS＋deploy.sh）＋秘密掃描 | 每次 commit 前；CI |
-| `npm test` | 39 項：推算邏輯、回歸（R-01～R-12）、不變量、HTTP 黑箱、權限、Excel、DB 升級、研究分析、英文版 | 每次 commit 前；CI；deploy.sh 部署前 |
-| CI（`.github/workflows/check.yml`） | Node 20（正式）與 22 各跑一次以上兩項，並實際啟動伺服器打 `/api/frame-action` | 每次 push |
+| `npm test` | 40 項：推算邏輯、回歸（R-01～R-12）、不變量、HTTP 黑箱、權限、Excel、DB 升級、研究分析、英文版（含拒絕原因字典對照） | 每次 commit 前；CI；deploy.sh 部署前 |
+| CI（`.github/workflows/check.yml`） | CI 矩陣 Node 20／22 各跑一次以上兩項，並實際啟動伺服器打 `/api/frame-action`；正式 Node 版本未核實 | 每次 push |
 | UI 檢查 | 用 Playwright 以 admin 與 researcher 各登入一次，確認分頁可見性、沒有 console error | 改 `public/` 時 |
 | 英文介面檢查 | `node scripts/check-i18n-ui.js <網址> <帳號> <密碼>`：切英文走過所有分頁，列出未翻譯的文字（需 Playwright，用法見檔頭） | 改 `public/` 的文字時 |
 
@@ -92,6 +92,8 @@ SQLite：data/framevr.db（WAL，單一程序寫入；PM2 instances 必須維持
 | R-09 | 金鑰可放網址 | 不接受 `?key=`＋測試 | `server.checkIngestKey` |
 | R-11 | 學生代號跳號（INSERT OR IGNORE 消耗 AUTOINCREMENT） | NOT EXISTS 寫法＋回歸測試 | `src/ingest.js`、`src/db.js` |
 | R-12 | 原始 ID 長得像代號（例如 S0314）時被誤判，學生抽屜空白 | 依角色解讀學生參數（admin 先找原始 ID，researcher 只認代號）＋回歸測試 | `students.resolveParam`、`server.js` 的 `Q(req)` |
+| F-01 | 英文設定頁的既有拒絕原因沒有翻譯 | EN 字典逐字涵蓋兩種伺服器原文；靜態測試對照原文、英文值與中文模式，保留 API 與歷史資料 | `public/i18n.js`、`test/i18n.test.js`；本機隔離 UI 與 401／403 驗證 |
+| F-02 | 英文研究 Excel 的長表頭在 Excel16 截字 | 只調整英文欄寬；以原生 Excel16 量測、截圖及中英文 XLSX 回歸核對，動態教材名稱只涵蓋核定合成情境 | `src/research.js`；原生 ReadOnly 複本驗證與 PR 證據 |
 | 秘密掃描只看已追蹤檔 | 新檔案還沒 git add 時本機掃描通過、CI 才失敗 | 改為同時掃描未追蹤（非 .gitignore）的檔案，並以負例驗證 | `scripts/check-secrets.js` |
 | 部署 Node 版本 | root 直接執行 deploy.sh 用到另一個 Node，原生模組不符 | deploy.sh 固定系統 PATH 並印出 Node 版本 | `deploy.sh` |
 | 金鑰外流 | 金鑰被 commit | `scripts/check-secrets.js`（CI＋deploy 前） | — |

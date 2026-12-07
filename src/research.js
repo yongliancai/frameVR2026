@@ -160,30 +160,30 @@ function buildWorkbook(q, role, cfg, lang = 'zh') {
   const lsaZ = codes.map((a) => [cn(a), ...codes.map((b) => { const c = cell(a, b); return c.z == null ? null : c.z; })]);
   const lsaSig = A.lsa.cells.filter((c) => c.freq > 0).sort((x, y) => (y.z ?? -99) - (x.z ?? -99))
     .map((c) => [cn(c.from), cn(c.to), c.freq, c.expected, c.z, c.significant ? L('顯著', 'significant') : '']);
-  const codeCols = [{ header: L('前一個行為 ＼ 後一個行為', 'Antecedent \\ Consequent'), width: 26 }, ...codes.map((c) => ({ header: cn(c), width: 14 }))];
+  const codeCols = [{ header: L('前一個行為 ＼ 後一個行為', 'Antecedent \\ Consequent'), width: 26 }, ...codes.map((c) => ({ header: cn(c), width: L(14, 19) }))];
 
   const sheets = [
     codebook(q, role, cfg, lang),
     { name: S.obs, columns: [{ header: L('分類', 'Category'), width: 26 }, { header: L('觀察（自動產生，描述性）', 'Observation (automatic, descriptive)'), width: 110, wrap: true }],
       rows: A.observations.map((o) => [o.category ? cats.find((c) => c.key === o.category).title : (o.level === 'warn' ? L('樣本提醒', 'Sample note') : ''), o.text]) },
     { name: S.eng, columns: H(L(['學生代號', '使用次數', '活躍天數', '總使用時長(分)', '教材開啟次數', '看過教材數', '教材廣度%', '教材深度(秒)', '回訪次數', '瞥過比例%', '點擊-3D模型', '點擊-按鈕', '喜歡(目前)', '收藏(目前)', '學習者類型'],
-      ['Student code', 'Sessions', 'Active days', 'Total time (min)', 'Material opens', 'Materials viewed', 'Breadth %', 'Depth (s)', 'Revisits', 'Glance rate %', 'Clicks - 3D model', 'Clicks - button', 'Likes (current)', 'Favorites (current)', 'Learner type']), 14, { 14: 22 }), rows: engRows },
+      ['Student code', 'Sessions', 'Active days', 'Total time (min)', 'Material opens', 'Materials viewed', 'Breadth %', 'Depth (s)', 'Revisits', 'Glance rate %', 'Clicks - 3D model', 'Clicks - button', 'Likes (current)', 'Favorites (current)', 'Learner type']), 14, L({ 14: 22 }, { 3: 16, 4: 15, 5: 17, 10: 17, 13: 19, 14: 22 })), rows: engRows },
     { name: S.eff, columns: H(L(['教材', '類型', '開啟人數', '開啟次數', '吸引力%', '平均停留(秒)', '中位停留(秒)', '瞥過率%', '回訪率%', '首選次數', '喜歡率%', '收藏率%'],
-      ['Material', 'Type', 'Students', 'Opens', 'Attraction %', 'Mean view (s)', 'Median view (s)', 'Glance rate %', 'Revisit rate %', 'First picks', 'Like rate %', 'Favorite rate %']), 14, { 0: 30 }), rows: effRows },
+      ['Material', 'Type', 'Students', 'Opens', 'Attraction %', 'Mean view (s)', 'Median view (s)', 'Glance rate %', 'Revisit rate %', 'First picks', 'Like rate %', 'Favorite rate %']), 14, L({ 0: 30 }, { 0: 30, 6: 16, 11: 15 })), rows: effRows },
     { name: S.lsaF, columns: codeCols, rows: lsaFreq },
     { name: S.lsaZ, columns: codeCols, rows: lsaZ },
     { name: S.lsaL, columns: H(L(['前一個行為', '後一個行為', '實際次數', '期望次數', 'Z 值', `Z > ${analysis.CONFIG.zCritical}`], ['Antecedent', 'Consequent', 'Observed', 'Expected', 'Z', `Z > ${analysis.CONFIG.zCritical}`]), 13, { 0: 22, 1: 22 }), rows: lsaSig },
     { name: S.sum, columns: H(L(['學生代號', '使用次數', '總使用時長(分)', '平均每次(分)', '第一次使用', '最後使用', '點擊次數', '點擊-展板', '點擊-3D模型', '點擊-影片', '點擊-按鈕', '教材開啟次數', '看過教材數', '教材互動秒數', '喜歡(目前)', '收藏(目前)'],
-      ['Student code', 'Sessions', 'Total time (min)', 'Avg. per session (min)', 'First active', 'Last active', 'Clicks', 'Clicks - board', 'Clicks - 3D model', 'Clicks - video', 'Clicks - button', 'Material opens', 'Materials viewed', 'Material seconds', 'Likes (current)', 'Favorites (current)']), 14, { 4: 20, 5: 20 }), rows: studentRows },
-    { name: S.mat, columns: [{ header: L('學生代號', 'Student code') }, ...mats.flatMap(([, n]) => [{ header: n + L('｜開啟次數', ' | opens'), width: 18 }, { header: n + L('｜互動秒數', ' | seconds'), width: 18 }])], rows: matrixRows },
+      ['Student code', 'Sessions', 'Total time (min)', 'Avg. per session (min)', 'First active', 'Last active', 'Clicks', 'Clicks - board', 'Clicks - 3D model', 'Clicks - video', 'Clicks - button', 'Material opens', 'Materials viewed', 'Material seconds', 'Likes (current)', 'Favorites (current)']), 14, L({ 4: 20, 5: 20 }, { 2: 16, 3: 22, 4: 20, 5: 20, 8: 17, 11: 15, 12: 17, 13: 17, 15: 19 })), rows: studentRows },
+    { name: S.mat, columns: [{ header: L('學生代號', 'Student code') }, ...mats.flatMap(([, n]) => [{ header: n + L('｜開啟次數', ' | opens'), width: L(18, 30) }, { header: n + L('｜互動秒數', ' | seconds'), width: L(18, 30) }])], rows: matrixRows },
     { name: S.ses, columns: H(L(['學生代號', '工作階段 ID', 'Frame', '開始', '結束', '時長(分)', '結束方式', '事件數'], ['Student code', 'Session ID', 'Frame', 'Start', 'End', 'Length (min)', 'End type', 'Events']), 13, { 1: 38, 3: 20, 4: 20, 6: 16 }), rows: sessions },
     { name: S.msum, columns: H(L(['教材', '類型', '開啟次數', '開啟人數', '累積互動秒數', '平均互動秒數', '點擊次數', '喜歡(目前人數)', '取消喜歡次數', '收藏(目前人數)', '取消收藏次數'],
-      ['Material', 'Type', 'Opens', 'Students', 'Total seconds', 'Mean seconds', 'Clicks', 'Likes (current students)', 'Unlikes', 'Favorites (current students)', 'Unfavorites']), 15, { 0: 30 }), rows: materials },
-    { name: S.seq, columns: H(L(['先開啟', '接著開啟', '次數', '轉移機率'], ['From', 'Then', 'Count', 'Transition probability']), 14, { 0: 30, 1: 30 }), rows: transitions },
+      ['Material', 'Type', 'Opens', 'Students', 'Total seconds', 'Mean seconds', 'Clicks', 'Likes (current students)', 'Unlikes', 'Favorites (current students)', 'Unfavorites']), 15, L({ 0: 30 }, { 0: 30, 7: 23, 9: 27 })), rows: materials },
+    { name: S.seq, columns: H(L(['先開啟', '接著開啟', '次數', '轉移機率'], ['From', 'Then', 'Count', 'Transition probability']), 14, L({ 0: 30, 1: 30 }, { 0: 30, 1: 30, 3: 21 })), rows: transitions },
     { name: S.ev, columns: H(L(['時間', '學生代號', '工作階段 ID', '順序', '事件', '事件代碼', '物件', '類型', '時長(秒)', 'Frame'], ['Time', 'Student code', 'Session ID', 'Seq.', 'Event', 'Event code', 'Object', 'Type', 'Duration (s)', 'Frame']), 13, { 0: 20, 2: 38, 5: 16, 6: 30 }), rows: events },
   ];
   if (role === 'admin') {
-    sheets.push({ name: S.map, columns: H(L(['學生代號', 'Email', 'FrameVR 帳號 ID', '測試帳號(已排除)', '備註'], ['Student code', 'Email', 'FrameVR account ID', 'Test account (excluded)', 'Note']), 14, { 1: 30, 2: 50, 3: 18, 4: 24 }),
+    sheets.push({ name: S.map, columns: H(L(['學生代號', 'Email', 'FrameVR 帳號 ID', '測試帳號(已排除)', '備註'], ['Student code', 'Email', 'FrameVR account ID', 'Test account (excluded)', 'Note']), 14, L({ 1: 30, 2: 50, 3: 18, 4: 24 }, { 1: 30, 2: 50, 3: 23, 4: 24 })),
       rows: studentIds.list().map((r) => [r.code, r.email, r.student_id, r.excluded ? L('是', 'yes') : '', r.note]) });
   }
   return xlsx.build(sheets);

@@ -102,6 +102,8 @@
     '⚠ 伺服器尚未設定 INGEST_KEY': '⚠ INGEST_KEY is not set on the server', '例如 AbC123xyz': 'e.g. AbC123xyz',
     '收到的請求': 'Received requests', '匯出原始請求 CSV': 'Export raw requests CSV', '今天收到': 'Received today',
     '今天被拒絕': 'Rejected today', '最後一筆': 'Latest', '結果': 'Result', '拒絕': 'Rejected', '接受': 'Accepted',
+    '金鑰不符（FrameVR 選的 API Key 和伺服器 .env 的 INGEST_KEY 不一樣）': 'Key mismatch (the API Key selected in FrameVR differs from INGEST_KEY in the server .env)',
+    '沒有帶金鑰（請確認 HTTP Header Name 填 X-API-Key 並選了 API Key）': 'No key sent (check that HTTP Header Name is X-API-Key and an API Key is selected)',
     '帶到帳號': 'Account sent', '帶到 email': 'Email sent',
     '還沒有收到任何請求。設定好後，在 Action Editor 按 Test，或進入 Frame 點一下物件。': 'No requests yet. After setup, press Test in the Action Editor or click an object in the Frame.',
     // ---------- 帳號與學生 ----------
