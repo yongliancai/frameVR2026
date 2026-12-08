@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const zlib = require('zlib');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const { startServer } = require('./helpers');
 
 const CJK = /[㐀-鿿＀-￯　-〿]/;
@@ -75,5 +76,28 @@ test('前端字典：中文鍵不重複、英文值不含中文', () => {
     assert.ok(!seen.has(k), '重複的鍵：' + k);
     seen.add(k);
     assert.doesNotMatch(v, CJK, `「${k}」的英文還有中文：${v}`);
+  }
+});
+
+test('拒絕原因：伺服器原文、英文字典與中文模式保持對應', () => {
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'i18n.js'), 'utf8');
+  const literals = server.match(/_rejected:\s*key\s*\?\s*'([^']+)'\s*:\s*'([^']+)'/);
+  assert.ok(literals, '必須辨識兩種伺服器拒絕原因，文案結構改變時需重新核對翻譯');
+  const expected = [
+    ['金鑰不符（FrameVR 選的 API Key 和伺服器 .env 的 INGEST_KEY 不一樣）', 'Key mismatch (the API Key selected in FrameVR differs from INGEST_KEY in the server .env)'],
+    ['沒有帶金鑰（請確認 HTTP Header Name 填 X-API-Key 並選了 API Key）', 'No key sent (check that HTTP Header Name is X-API-Key and an API Key is selected)'],
+  ];
+  assert.deepEqual(literals.slice(1), expected.map(([zh]) => zh), '伺服器文案改變時必須同步核對字典');
+  for (const lang of ['en', 'zh']) {
+    const sandbox = { window: {}, localStorage: { getItem: () => lang } };
+    vm.runInNewContext(source, sandbox);
+    const i18n = sandbox.window.I18N;
+    for (const [zh, en] of expected) {
+      assert.ok(Object.hasOwn(i18n.EN, zh), '字典必須逐字包含伺服器原文：' + zh);
+      assert.equal(i18n.EN[zh], en);
+      assert.doesNotMatch(i18n.EN[zh], CJK);
+      assert.equal(i18n.t(zh), lang === 'en' ? en : zh);
+    }
   }
 });
