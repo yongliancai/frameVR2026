@@ -8,8 +8,68 @@ set -Eeuo pipefail
 #   sudo ./deploy.sh --rollback      回到上一次部署成功的版本
 #   sudo ./deploy.sh --rollback <commit>  回到指定版本
 #
-# 部署前一定會先在 checkout 目錄跑 npm test；測試失敗就停止，正式環境完全不動。
+# --skip-ci-check 只有主人明確指定時才略過 GitHub CI（仍執行本機測試）。
+# 部署前先確認該完整 SHA 的 GitHub CI 全綠，再跑 npm test；失敗不動正式環境。
 # 整個腳本包在 main() 裡：bash 會先讀完整個函式才執行，所以 git pull 更新本檔時不會讀到一半的新內容
+parse_args() {
+  MODE="deploy"
+  TARGET=""
+  SKIP_CI_CHECK=false
+  while (( $# )); do
+    case "$1" in
+      --skip-ci-check) SKIP_CI_CHECK=true; shift ;;
+      --rollback)
+        if [[ "${MODE}" == "rollback" ]]; then echo "Duplicate --rollback" >&2; return 1; fi
+        MODE="rollback"; shift
+        if (( $# )) && [[ "$1" != --* ]]; then
+          if [[ ! "$1" =~ ^[a-fA-F0-9]{40}$ ]]; then
+            echo "回退參數必須是完整 40 字元 SHA：sudo ./deploy.sh --rollback <完整40字元SHA>" >&2; return 1
+          fi
+          TARGET="$1"; shift
+        fi
+        ;;
+      *) echo "Unknown argument: $1" >&2; return 1 ;;
+    esac
+  done
+}
+
+load_rollback_target() {
+  if [[ -z "${TARGET}" ]]; then
+    TARGET="$(cat "${APP_DIR}/.previous-commit" 2>/dev/null || true)"
+    if [[ -z "${TARGET}" ]]; then echo "No previous deployment recorded; use: sudo ./deploy.sh --rollback <full SHA>" >&2; return 1; fi
+  fi
+  # Existing receipts may still contain a short SHA; only explicit arguments require 40 characters.
+  if [[ ! "${TARGET}" =~ ^[a-fA-F0-9]{7,40}$ ]]; then
+    echo "Invalid recorded rollback commit SHA." >&2; return 1
+  fi
+}
+
+normalize_previous_commit() {
+  if [[ -n "${PREV_COMMIT}" ]]; then
+    if [[ ! "${PREV_COMMIT}" =~ ^[a-fA-F0-9]{7,40}$ ]] || ! PREV_COMMIT="$(git -C "${REPO_DIR}" rev-parse --verify "${PREV_COMMIT}^{commit}")"; then
+      echo "無法解析目前部署版本的 SHA；請先確認部署收據與 Git 紀錄，正式環境尚未變更。" >&2; return 1
+    fi
+  fi
+}
+
+record_deployment() {
+  if [[ -n "${PREV_COMMIT}" && "${PREV_COMMIT}" != "${NEW_COMMIT}" ]]; then echo "${PREV_COMMIT}" > "${APP_DIR}/.previous-commit"; fi
+  echo "${NEW_COMMIT}" > "${APP_DIR}/.deployed-commit"
+}
+
+rollback_hint() {
+  echo "回到上一個正常版本：sudo ./deploy.sh --rollback $1" >&2
+  echo "若 GitHub API／網路異常，或 CI 未全綠且主人決定略過：sudo ./deploy.sh --rollback $1 --skip-ci-check  # 本機檢查與測試仍照跑" >&2
+}
+
+check_ci() {
+  if [[ "${SKIP_CI_CHECK}" == true ]]; then
+    echo "WARNING: --skip-ci-check explicitly bypasses GitHub CI verification for $1." >&2
+    return 0
+  fi
+  node -e "${CI_CHECK_SOURCE}" "$1"
+}
+
 main() {
 # 固定使用系統路徑（與 sudo 的 secure_path 相同），避免 root 的 nvm 等設定換成另一個 Node 版本，
 # 造成 better-sqlite3 原生模組版本不符（2026-11-28 發生過：root 直接執行時用到 Node 22，正式環境是 Node 20）
@@ -20,9 +80,13 @@ APP_DIR="${APP_DIR:-/home/nckuchat/framevr2026}"
 PM2_APP="framevr-tracker"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3060/framevr/api/health}"
 
-MODE="deploy"
-TARGET=""
-if [[ "${1:-}" == "--rollback" ]]; then MODE="rollback"; TARGET="${2:-}"; fi
+parse_args "$@"
+# Snapshot before git pull/checkout: an older rollback target may not contain the guard.
+if [[ "${SKIP_CI_CHECK}" != true ]]; then
+  if ! CI_CHECK_SOURCE="$(cat "$(dirname "${BASH_SOURCE[0]}")/scripts/check-deploy-ci.js")" || [[ -z "${CI_CHECK_SOURCE}" ]]; then
+    echo "CI check BLOCKED deployment: cannot load scripts/check-deploy-ci.js" >&2; exit 1
+  fi
+fi
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Run as root: sudo ./deploy.sh" >&2
@@ -69,15 +133,16 @@ if [[ "${MODE}" == "deploy" ]]; then
   printf '\n== Updating repository as %s ==\n' "${DEPLOY_USER}"
   as_user "git -C '${REPO_DIR}' checkout -q main && git -C '${REPO_DIR}' pull --ff-only origin main"
 else
-  if [[ -z "${TARGET}" ]]; then
-    TARGET="$(cat "${APP_DIR}/.previous-commit" 2>/dev/null || true)"
-    if [[ -z "${TARGET}" ]]; then echo "No previous deployment recorded; use: sudo ./deploy.sh --rollback <commit>" >&2; exit 1; fi
-  fi
+  load_rollback_target
   printf '\n== Rolling back to %s ==\n' "${TARGET}"
   as_user "git -C '${REPO_DIR}' fetch -q origin && git -C '${REPO_DIR}' checkout -q --detach '${TARGET}'"
 fi
-NEW_COMMIT="$(git -C "${REPO_DIR}" rev-parse --short HEAD)"
+NEW_COMMIT="$(git -C "${REPO_DIR}" rev-parse HEAD)"
+normalize_previous_commit
 echo "Version to deploy: ${NEW_COMMIT}（目前正式環境：${PREV_COMMIT:-未知}）"
+
+printf '\n== Verifying GitHub CI for the exact commit ==\n'
+check_ci "${NEW_COMMIT}"
 
 printf '\n== Running tests before touching production ==\n'
 install_deps "${REPO_DIR}" as_user
@@ -131,10 +196,9 @@ pm2 save >/dev/null
 printf '\n== Checking application health ==\n'
 for attempt in {1..10}; do
   if curl --fail --silent "${HEALTH_URL}"; then
-    if [[ -n "${PREV_COMMIT}" && "${PREV_COMMIT}" != "${NEW_COMMIT}" ]]; then echo "${PREV_COMMIT}" > "${APP_DIR}/.previous-commit"; fi
-    echo "${NEW_COMMIT}" > "${APP_DIR}/.deployed-commit"
+    record_deployment
     printf '\nDeployment completed successfully: %s\n' "${NEW_COMMIT}"
-    [[ -n "${PREV_COMMIT}" ]] && echo "To undo: sudo ./deploy.sh --rollback   (back to ${PREV_COMMIT})"
+    if [[ -n "${PREV_COMMIT}" && "${PREV_COMMIT}" != "${NEW_COMMIT}" ]]; then rollback_hint "${PREV_COMMIT}"; fi
     exit 0
   fi
   if [[ "${attempt}" -lt 10 ]]; then sleep 2; fi
@@ -143,8 +207,9 @@ done
 echo "Deployment ran, but the health check did not pass. Recent error log:" >&2
 pm2 logs "${PM2_APP}" --err --lines 30 --nostream >&2 || true
 echo "Full log: pm2 logs ${PM2_APP} --lines 80" >&2
-[[ -n "${PREV_COMMIT}" ]] && echo "To return to the last working version: sudo ./deploy.sh --rollback" >&2
+if [[ -n "${PREV_COMMIT}" ]]; then rollback_hint "${PREV_COMMIT}"; fi
 exit 1
 }
 
-main "$@"
+# Sourcing defines only the guard functions, for safe tests without deployment.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

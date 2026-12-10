@@ -70,12 +70,15 @@ SQLite：data/framevr.db（WAL，單一程序寫入；PM2 instances 必須維持
 | 指令 | 內容 | 何時跑 |
 |---|---|---|
 | `npm run check` | 語法檢查（全部 JS＋deploy.sh）＋秘密掃描 | 每次 commit 前；CI |
-| `npm test` | 40 項：推算邏輯、回歸（R-01～R-12）、不變量、HTTP 黑箱、權限、Excel、DB 升級、研究分析、英文版（含拒絕原因字典對照） | 每次 commit 前；CI；deploy.sh 部署前 |
-| CI（`.github/workflows/check.yml`） | CI 矩陣 Node 20／22 各跑一次以上兩項，並實際啟動伺服器打 `/api/frame-action`；正式 Node 版本未核實 | 每次 push |
+| `npm test` | 推算邏輯、回歸（R-01～R-12）、不變量、HTTP 黑箱、權限、Excel、DB 升級、研究分析、英文版，以及部署 CI gate 模擬與 e2e | 每次 commit 前；CI；deploy.sh 部署前 |
+| `npm run test:e2e` | 用 Node 內建 test＋fetch 啟動真正 server，檢查 `/framevr/` 導向登入頁、表單與 CSS／JS 載入、`/framevr/api/health` 回 `{ ok: true }`，以及 Action Editor 正確／錯誤金鑰；不需要瀏覽器 | 本機冒煙測試；CI |
+| CI（`.github/workflows/check.yml`） | Node 20／22 矩陣各跑 check、test、test:e2e；main 分支保護必過 `check (20)` | push main／engineering-setup、PR、手動觸發 |
 | UI 檢查 | 用 Playwright 以 admin 與 researcher 各登入一次，確認分頁可見性、沒有 console error | 改 `public/` 時 |
 | 英文介面檢查 | `node scripts/check-i18n-ui.js <網址> <帳號> <密碼>`：切英文走過所有分頁，列出未翻譯的文字（需 Playwright，用法見檔頭） | 改 `public/` 的文字時 |
 
 秘密掃描的例外：只有明確的假值可以在同一行加 `secret-scan: allow` 註記，並寫出原因。
+
+HTTP／e2e 測試只複製 `server.js`、`src/`、`public/` 到暫存目錄，以連結使用已安裝的 `node_modules`；不複製或讀取工作區 `.env`，也不沿用應用程式環境變數。SQLite、合成測試資料及設定都在隔離環境，測試結束或啟動失敗會停止 server 並清理暫存檔。
 
 ## 5. 修 bug 的流程
 
@@ -100,20 +103,40 @@ SQLite：data/framevr.db（WAL，單一程序寫入；PM2 instances 必須維持
 
 ## 6. 部署與回滾（只由負責人執行）
 
+本變更合併後，若主機仍是舊版腳本，第一次部署會沿用已載入記憶體的舊流程；主人須先在 GitHub 確認要部署的 main SHA 已全綠，第二次執行新版腳本起才會自動檢查 CI。
+
 ```bash
 cd /home/nckuchat/framevr2026-deploy
 sudo ./deploy.sh              # 更新到 main 最新版
-sudo ./deploy.sh --rollback   # 回到上一次成功部署的版本
+sudo ./deploy.sh --rollback <完整40字元SHA>   # 部署指定版本／回退（同樣必須 CI 全綠）
 ```
 
 deploy.sh 的流程：
-1. git pull
-2. **在 checkout 目錄跑 `npm run check` 與 `npm test`，失敗就停止，正式環境不動**
-3. 備份 DB（檔名含版本號，保留 14 份）
-4. rsync
-5. pm2 reload
-6. health check
-7. 記錄 `.deployed-commit` 和 `.previous-commit`
+1. 更新 main 或 checkout 指定的回退版本，取得完整 commit SHA。
+2. **用 GitHub 公開 API 驗證該 SHA 的 CI**，不需 token、不讀 `.env`：所有最新 check runs 都要 `completed/success`，且 GitHub Actions 的 `check (20)`、`check (22)` 都必須存在；若有舊式 commit statuses，也必須全數成功。查詢會讀完分頁，回退到舊版仍使用腳本啟動時保留的驗證程式。
+3. **在 checkout 目錄跑 `npm run check` 與 `npm test`，失敗就停止，正式環境不動**。
+4. 備份 DB（檔名含版本號，保留 14 份）。
+5. rsync。
+6. pm2 reload。
+7. health check。
+8. 記錄完整 SHA 到 `.deployed-commit` 和 `.previous-commit`。
+
+CI gate 採失敗即阻斷：沒有 checks、缺必要工作、非 success（含 skipped／neutral）、未完成、API 失敗／限流、網路錯誤、總查詢超過 15 秒或回應資料不完整，一律印出 `CI check BLOCKED deployment:` 原因並退出；此時尚未安裝套件、備份 DB、rsync 或操作 PM2。先排除原因或等 CI 完成後重跑。
+
+阻擋畫面會以中文區分 API／網路異常（可稍後重試）、CI 未完成（剛合併時約需 1～2 分鐘）與 CI 未全數通過（查看失敗工作並修正），並附上鎖定該完整 SHA 的 `--skip-ci-check` 指令，以及本機檢查與測試仍照跑的提醒。健康檢查失敗時也會印出完整 SHA 的一般回退指令與主人決定略過 CI 時的回退指令。
+
+明確輸入 `--rollback <SHA>` 時只接受完整 40 字元；無參數回退仍相容舊 `.previous-commit` 的短 SHA。舊 `.deployed-commit` 會在比較前以 `git rev-parse` 展開為完整 SHA，重新部署同一版不會覆蓋真正的 `.previous-commit`；若收據無法解析則在變更正式環境前停止。
+
+只有主人明確決定跳過遠端 CI 時，才加 `--skip-ci-check`（可與 `--rollback <SHA>` 一起使用，順序不限）：
+
+```bash
+sudo ./deploy.sh --skip-ci-check
+sudo ./deploy.sh --rollback <完整40字元SHA> --skip-ci-check
+```
+
+此選項會印出 `WARNING: --skip-ci-check explicitly bypasses GitHub CI verification`；checkout 內的本機檢查、測試及後續部署步驟仍照常執行。舊 commit 若沒有現行 CI 檢查，也會被預設 gate 阻擋，須由主人評估是否明確略過。
+
+安全重跑模擬：`node --test test/deploy-ci.test.js`。它只 source 腳本的函式並以假 API 回應測試 gate，**不呼叫部署 main、不接觸正式環境**；輸出含全綠放行、失敗阻擋、API 錯誤／逾時阻擋及 skip 警告。只查 CI、不部署也可執行 `node scripts/check-deploy-ci.js <完整40字元SHA>`。
 
 資料庫還原：停止 PM2，把 `data/backups/` 裡對應的備份複製回 `data/framevr.db`，再啟動。這會丟失備份之後的資料，必須由負責人決定。
 
