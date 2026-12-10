@@ -103,6 +103,8 @@ HTTP／e2e 測試只複製 `server.js`、`src/`、`public/` 到暫存目錄，�
 
 ## 6. 部署與回滾（只由負責人執行）
 
+本變更合併後，若主機仍是舊版腳本，第一次部署會沿用已載入記憶體的舊流程；主人須先在 GitHub 確認要部署的 main SHA 已全綠，第二次執行新版腳本起才會自動檢查 CI。
+
 ```bash
 cd /home/nckuchat/framevr2026-deploy
 sudo ./deploy.sh              # 更新到 main 最新版
@@ -120,6 +122,10 @@ deploy.sh 的流程：
 8. 記錄完整 SHA 到 `.deployed-commit` 和 `.previous-commit`。
 
 CI gate 採失敗即阻斷：沒有 checks、缺必要工作、非 success（含 skipped／neutral）、未完成、API 失敗／限流、網路錯誤、總查詢超過 15 秒或回應資料不完整，一律印出 `CI check BLOCKED deployment:` 原因並退出；此時尚未安裝套件、備份 DB、rsync 或操作 PM2。先排除原因或等 CI 完成後重跑。
+
+阻擋畫面會以中文區分 API／網路異常（可稍後重試）、CI 未完成（剛合併時約需 1～2 分鐘）與 CI 未全數通過（查看失敗工作並修正），並附上鎖定該完整 SHA 的 `--skip-ci-check` 指令，以及本機檢查與測試仍照跑的提醒。健康檢查失敗時也會印出完整 SHA 的一般回退指令與主人決定略過 CI 時的回退指令。
+
+明確輸入 `--rollback <SHA>` 時只接受完整 40 字元；無參數回退仍相容舊 `.previous-commit` 的短 SHA。舊 `.deployed-commit` 會在比較前以 `git rev-parse` 展開為完整 SHA，重新部署同一版不會覆蓋真正的 `.previous-commit`；若收據無法解析則在變更正式環境前停止。
 
 只有主人明確決定跳過遠端 CI 時，才加 `--skip-ci-check`（可與 `--rollback <SHA>` 一起使用，順序不限）：
 

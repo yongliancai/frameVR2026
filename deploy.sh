@@ -21,14 +21,45 @@ parse_args() {
       --rollback)
         if [[ "${MODE}" == "rollback" ]]; then echo "Duplicate --rollback" >&2; return 1; fi
         MODE="rollback"; shift
-        if (( $# )) && [[ "$1" != --* ]]; then TARGET="$1"; shift; fi
+        if (( $# )) && [[ "$1" != --* ]]; then
+          if [[ ! "$1" =~ ^[a-fA-F0-9]{40}$ ]]; then
+            echo "回退參數必須是完整 40 字元 SHA：sudo ./deploy.sh --rollback <完整40字元SHA>" >&2; return 1
+          fi
+          TARGET="$1"; shift
+        fi
         ;;
       *) echo "Unknown argument: $1" >&2; return 1 ;;
     esac
   done
-  if [[ -n "${TARGET}" && ! "${TARGET}" =~ ^[a-fA-F0-9]{7,40}$ ]]; then
-    echo "Rollback target must be a commit SHA (prefer the full 40 characters)." >&2; return 1
+}
+
+load_rollback_target() {
+  if [[ -z "${TARGET}" ]]; then
+    TARGET="$(cat "${APP_DIR}/.previous-commit" 2>/dev/null || true)"
+    if [[ -z "${TARGET}" ]]; then echo "No previous deployment recorded; use: sudo ./deploy.sh --rollback <full SHA>" >&2; return 1; fi
   fi
+  # Existing receipts may still contain a short SHA; only explicit arguments require 40 characters.
+  if [[ ! "${TARGET}" =~ ^[a-fA-F0-9]{7,40}$ ]]; then
+    echo "Invalid recorded rollback commit SHA." >&2; return 1
+  fi
+}
+
+normalize_previous_commit() {
+  if [[ -n "${PREV_COMMIT}" ]]; then
+    if [[ ! "${PREV_COMMIT}" =~ ^[a-fA-F0-9]{7,40}$ ]] || ! PREV_COMMIT="$(git -C "${REPO_DIR}" rev-parse --verify "${PREV_COMMIT}^{commit}")"; then
+      echo "無法解析目前部署版本的 SHA；請先確認部署收據與 Git 紀錄，正式環境尚未變更。" >&2; return 1
+    fi
+  fi
+}
+
+record_deployment() {
+  if [[ -n "${PREV_COMMIT}" && "${PREV_COMMIT}" != "${NEW_COMMIT}" ]]; then echo "${PREV_COMMIT}" > "${APP_DIR}/.previous-commit"; fi
+  echo "${NEW_COMMIT}" > "${APP_DIR}/.deployed-commit"
+}
+
+rollback_hint() {
+  echo "回到上一個正常版本：sudo ./deploy.sh --rollback $1" >&2
+  echo "若 GitHub API／網路異常，或 CI 未全綠且主人決定略過：sudo ./deploy.sh --rollback $1 --skip-ci-check  # 本機檢查與測試仍照跑" >&2
 }
 
 check_ci() {
@@ -102,17 +133,12 @@ if [[ "${MODE}" == "deploy" ]]; then
   printf '\n== Updating repository as %s ==\n' "${DEPLOY_USER}"
   as_user "git -C '${REPO_DIR}' checkout -q main && git -C '${REPO_DIR}' pull --ff-only origin main"
 else
-  if [[ -z "${TARGET}" ]]; then
-    TARGET="$(cat "${APP_DIR}/.previous-commit" 2>/dev/null || true)"
-    if [[ -z "${TARGET}" ]]; then echo "No previous deployment recorded; use: sudo ./deploy.sh --rollback <commit>" >&2; exit 1; fi
-  fi
-  if [[ ! "${TARGET}" =~ ^[a-fA-F0-9]{7,40}$ ]]; then
-    echo "Invalid recorded rollback commit SHA." >&2; exit 1
-  fi
+  load_rollback_target
   printf '\n== Rolling back to %s ==\n' "${TARGET}"
   as_user "git -C '${REPO_DIR}' fetch -q origin && git -C '${REPO_DIR}' checkout -q --detach '${TARGET}'"
 fi
 NEW_COMMIT="$(git -C "${REPO_DIR}" rev-parse HEAD)"
+normalize_previous_commit
 echo "Version to deploy: ${NEW_COMMIT}（目前正式環境：${PREV_COMMIT:-未知}）"
 
 printf '\n== Verifying GitHub CI for the exact commit ==\n'
@@ -170,10 +196,9 @@ pm2 save >/dev/null
 printf '\n== Checking application health ==\n'
 for attempt in {1..10}; do
   if curl --fail --silent "${HEALTH_URL}"; then
-    if [[ -n "${PREV_COMMIT}" && "${PREV_COMMIT}" != "${NEW_COMMIT}" ]]; then echo "${PREV_COMMIT}" > "${APP_DIR}/.previous-commit"; fi
-    echo "${NEW_COMMIT}" > "${APP_DIR}/.deployed-commit"
+    record_deployment
     printf '\nDeployment completed successfully: %s\n' "${NEW_COMMIT}"
-    [[ -n "${PREV_COMMIT}" ]] && echo "To undo: sudo ./deploy.sh --rollback   (back to ${PREV_COMMIT})"
+    if [[ -n "${PREV_COMMIT}" && "${PREV_COMMIT}" != "${NEW_COMMIT}" ]]; then rollback_hint "${PREV_COMMIT}"; fi
     exit 0
   fi
   if [[ "${attempt}" -lt 10 ]]; then sleep 2; fi
@@ -182,7 +207,7 @@ done
 echo "Deployment ran, but the health check did not pass. Recent error log:" >&2
 pm2 logs "${PM2_APP}" --err --lines 30 --nostream >&2 || true
 echo "Full log: pm2 logs ${PM2_APP} --lines 80" >&2
-[[ -n "${PREV_COMMIT}" ]] && echo "To return to the last working version: sudo ./deploy.sh --rollback" >&2
+if [[ -n "${PREV_COMMIT}" ]]; then rollback_hint "${PREV_COMMIT}"; fi
 exit 1
 }
 
