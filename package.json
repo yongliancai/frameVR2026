@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test --test-concurrency=1 test/*.test.js",
+    "test:e2e": "node --test test/e2e-smoke.test.js",
     "check": "node scripts/check-syntax.js && node scripts/check-secrets.js",
     "seed": "node scripts/seed-demo.js"
   },
